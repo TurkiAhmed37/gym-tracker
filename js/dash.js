@@ -6,14 +6,14 @@ import { esc, $, $$, hBars, columnChart, lineChart, autoscroll } from './ui.js';
 import { sessionRow } from './log.js';
 
 // view state survives re-renders (not saved)
-const view = { week: null, metric: 'sets', trendMuscle: '', trendMetric: 'sets', exId: '' };
+const view = { week: null, metric: 'sets', trendMuscle: '', trendMetric: 'sets', exId: '', cardio: 'hiit' };
 
 export function renderDashboard(ctx) {
   const { store } = ctx;
   const all = store.sessionList();
   const settings = store.settings;
   const band = [settings.targetMin, settings.targetMax];
-  const deloads = new Set(settings.deloadWeeks || []);
+  const deloads = C.deloadSet(settings);
   const currentWeek = C.weekStart(C.todayStr());
   if (!view.week) view.week = currentWeek;
   const wk = view.week;
@@ -94,6 +94,8 @@ export function renderDashboard(ctx) {
       ${week.length ? `<div class="list">${week.slice().sort((a, b) => a.date.localeCompare(b.date)).map(sessionRow).join('')}</div>` : `<p class="muted small">No workouts this week.</p>`}
     </div>
 
+    ${cardioSection(all, week, currentWeek, deloads)}
+
     <div class="card">
       <div class="card-head">
         <h3>Weekly trend</h3>
@@ -134,16 +136,17 @@ export function renderDashboard(ctx) {
     mount(root) {
       autoscroll(root);
       root.addEventListener('click', e => {
-        const b = e.target.closest('[data-week],[data-metric],[data-tmetric],[data-goweek]');
+        const b = e.target.closest('[data-week],[data-metric],[data-tmetric],[data-goweek],[data-cardio]');
         if (!b) return;
         if (b.dataset.week) view.week = C.addDays(view.week, +b.dataset.week);
         if (b.dataset.metric) view.metric = b.dataset.metric;
         if (b.dataset.tmetric) view.trendMetric = b.dataset.tmetric;
+        if (b.dataset.cardio) view.cardio = b.dataset.cardio;
         if (b.dataset.goweek) { view.week = b.dataset.goweek; window.scrollTo(0, 0); }
         ctx.render();
       });
       $('[data-deload]', root).addEventListener('change', e => {
-        const set = new Set(store.settings.deloadWeeks || []);
+        const set = C.deloadSet(store.settings);
         e.target.checked ? set.add(wk) : set.delete(wk);
         store.saveSettings({ deloadWeeks: [...set].sort() });
       });
@@ -153,10 +156,46 @@ export function renderDashboard(ctx) {
   };
 }
 
+function cardioSection(all, week, currentWeek, deloads) {
+  const type = view.cardio;
+  const hist = C.cardioHistory(all, type);
+  const weekly = C.weeklyCardio(all, type, currentWeek).map((p, i, arr) => ({
+    x: C.shortDate(p.week), key: p.week, value: p.value, mark: deloads.has(p.week),
+    title: `Week of ${C.shortDate(p.week)}`, showLabel: i % 4 === 0 || i === arr.length - 1,
+  }));
+  const line = (field, fmt = v => C.fmtNum(v)) => lineChart(hist.filter(h => h[field] != null).map(h => ({ x: C.shortDate(h.date), value: h[field] })), { format: fmt });
+  const best = field => { const v = hist.map(h => h[field]).filter(x => x != null); return v.length ? Math.max(...v) : null; };
+  return `<div class="card">
+    <div class="card-head">
+      <h3>Cardio</h3>
+      <div class="seg" role="group">
+        <button data-cardio="hiit" class="${type === 'hiit' ? 'on' : ''}">HIIT</button>
+        <button data-cardio="z2" class="${type === 'z2' ? 'on' : ''}">Zone 2</button>
+      </div>
+    </div>
+    <div class="records">
+      <div><div class="muted small">This week</div><b>${C.fmtNum(C.cardioMinutes(week, type), 0)} min</b></div>
+      ${type === 'hiit'
+        ? `<div><div class="muted small">Most rounds</div><b>${best('rounds') ?? '–'}</b></div><div><div class="muted small">Fastest run</div><b>${best('run') != null ? C.fmtNum(best('run')) + ' km/h' : '–'}</b></div>`
+        : `<div><div class="muted small">Longest</div><b>${best('min') != null ? C.fmtNum(best('min'), 0) + ' min' : '–'}</b></div><div><div class="muted small">Sessions</div><b>${hist.length}</b></div>`}
+    </div>
+    ${hist.length ? `
+      <div class="muted small chart-title">Minutes per week</div>
+      ${columnChart(weekly, { format: v => C.fmtNum(v, 0) })}
+      ${type === 'hiit' ? `<div class="muted small chart-title">Rounds per session</div>${line('rounds')}` : ''}
+      <div class="muted small chart-title">${type === 'hiit' ? 'Run speed' : 'Speed'} (km/h)</div>
+      ${line('run')}
+      <div class="muted small chart-title">Average heart rate (bpm)</div>
+      ${line('hr', v => C.fmtNum(v, 0))}
+      <p class="muted small">Same speed with a lower heart rate = better fitness.</p>
+    ` : `<p class="muted small">Log ${C.CARDIO_TYPES[type]} in a workout to see progress here.</p>`}
+  </div>`;
+}
+
 export function renderHistory(ctx) {
   const { store } = ctx;
   const all = store.sessionList();
-  const deloads = new Set(store.settings.deloadWeeks || []);
+  const deloads = C.deloadSet(store.settings);
   const groups = new Map();
   for (const s of all) {
     const wk = C.weekStart(s.date);

@@ -1,7 +1,10 @@
 // All the math lives here: dates, weeks, volume, records.
 // No browser or Firebase code, so it can be tested on its own (see tests/calc.test.mjs).
 
-// ---------- dates (always 'YYYY-MM-DD' strings, weeks start on Sunday) ----------
+// ---------- dates (always 'YYYY-MM-DD' strings, weeks start on Saturday) ----------
+
+// 6 = Saturday (plan v2: the training week runs Saturday to Friday). 0 would be Sunday.
+export const WEEK_START_DAY = 6;
 
 export function todayStr(d = new Date()) {
   const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
@@ -25,7 +28,7 @@ export function addDays(dateStr, n) {
 
 export function weekStart(dateStr) {
   const d = parse(dateStr);
-  return addDays(dateStr, -d.getUTCDay()); // getUTCDay: 0 = Sunday
+  return addDays(dateStr, -((d.getUTCDay() - WEEK_START_DAY + 7) % 7)); // getUTCDay: 0 = Sunday
 }
 
 export function weekLabel(weekKey) {
@@ -55,8 +58,68 @@ export function countedSets(entry) {
   return (entry.sets || []).filter(isCounted);
 }
 
+// Drop-set parts logged under a set. They add kg but do not count as extra sets.
+export function setDrops(set) {
+  return (set?.drops || []).filter(d => Number(d.r) > 0);
+}
+
+export function setTonnage(set) {
+  return [set, ...setDrops(set)].reduce((sum, s) => sum + (Number(s.w) || 0) * Number(s.r), 0);
+}
+
 export function entryTonnage(entry) {
-  return countedSets(entry).reduce((sum, s) => sum + (Number(s.w) || 0) * Number(s.r), 0);
+  return countedSets(entry).reduce((sum, s) => sum + setTonnage(s), 0);
+}
+
+// Deload weeks are saved by their first day. Older ones were saved when weeks started on Sunday,
+// so map every saved day to the week it falls in now.
+export function deloadSet(settings) {
+  return new Set((settings?.deloadWeeks || []).map(weekStart));
+}
+
+// ---------- cardio ----------
+// session.cardio = [{ type: 'hiit' | 'z2', min, rounds, run, walk, hr, km }]  (speeds in km/h, hr = average bpm)
+
+export const CARDIO_TYPES = { hiit: 'HIIT', z2: 'Zone 2' };
+
+export function isCardioDone(c) {
+  return !!c && Number(c.min) > 0;
+}
+
+export function sessionCardio(session) {
+  return (session.cardio || []).filter(isCardioDone);
+}
+
+export function cardioMinutes(sessions, type = null) {
+  let n = 0;
+  for (const s of sessions) for (const c of sessionCardio(s)) if (!type || c.type === type) n += Number(c.min);
+  return n;
+}
+
+// Every logged cardio block of one type, oldest first.
+export function cardioHistory(sessions, type) {
+  const out = [];
+  for (const s of sortByDate(sessions)) {
+    for (const c of sessionCardio(s)) {
+      if (c.type !== type) continue;
+      const num = v => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
+      out.push({ date: s.date, sessionId: s.id, min: Number(c.min), rounds: num(c.rounds), run: num(c.run), walk: num(c.walk), hr: num(c.hr), km: num(c.km) });
+    }
+  }
+  return out;
+}
+
+// Weekly cardio minutes, one value per week (empty weeks = 0).
+export function weeklyCardio(sessions, type, untilWeek) {
+  const withCardio = sessions.filter(s => sessionCardio(s).some(c => c.type === type));
+  if (!withCardio.length) return [];
+  const weeks = withCardio.map(s => weekStart(s.date)).sort();
+  const last = untilWeek && untilWeek > weeks[weeks.length - 1] ? untilWeek : weeks[weeks.length - 1];
+  const out = [];
+  for (let wk = weeks[0]; wk <= last; wk = addDays(wk, 7)) {
+    out.push({ week: wk, value: cardioMinutes(sessionsInWeek(sessions, wk), type) });
+  }
+  return out;
 }
 
 export function sessionStats(session) {
@@ -159,7 +222,12 @@ export function exerciseHistory(sessions, exId) {
       if (!sets.length) continue;
       out.push({
         date: s.date, sessionId: s.id,
-        sets: sets.map(x => ({ w: Number(x.w) || 0, r: Number(x.r) })),
+        sets: sets.map(x => {
+          const out = { w: Number(x.w) || 0, r: Number(x.r) };
+          const drops = setDrops(x);
+          if (drops.length) out.drops = drops.map(d => ({ w: Number(d.w) || 0, r: Number(d.r) }));
+          return out;
+        }),
         topWeight: Math.max(...sets.map(x => Number(x.w) || 0)),
         tonnage: entryTonnage(e),
       });
@@ -243,6 +311,10 @@ export function toCSV(sessions) {
       countedSets(e).forEach((set, i) => {
         const w = Number(set.w) || 0, r = Number(set.r);
         rows.push([s.date, weekStart(s.date), s.dayName || '', e.name, (e.primary || []).join(' | '), (e.secondary || []).join(' | '), i + 1, w, r, w * r]);
+        setDrops(set).forEach((d, k) => {
+          const dw = Number(d.w) || 0, dr = Number(d.r);
+          rows.push([s.date, weekStart(s.date), s.dayName || '', e.name, (e.primary || []).join(' | '), (e.secondary || []).join(' | '), `${i + 1} drop ${k + 1}`, dw, dr, dw * dr]);
+        });
       });
     }
   }

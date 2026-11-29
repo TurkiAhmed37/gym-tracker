@@ -280,3 +280,18 @@ label.btn { cursor: pointer; }
 .score b { display: block; font-size: 30px; line-height: 1.2; color: var(--score-red); text-shadow: 0 0 12px color-mix(in srgb, var(--score-red) 60%, transparent); }
 .score b.g { color: var(--score-green); text-shadow: 0 0 12px color-mix(in srgb, var(--score-green) 60%, transparent); }
 .score span { font-size: 11px; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
+
+/* ---------- plan v2: superset toggle, drop sets, cardio ---------- */
+.score { grid-template-columns: repeat(4, 1fr); }
+.ss-btn { font-size: 12px; font-weight: 800; width: auto; height: 28px; align-self: center; padding: 0 8px; margin-right: 4px; border-radius: 8px; border: 1px solid var(--line); }
+.ss-btn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.set-row.drop { padding: 0 0 4px; }
+.set-row.drop .set-n { text-align: center; color: var(--accent); font-weight: 800; }
+.set-row.drop input { font-size: 16px; padding: 7px 6px; }
+.drop-del { height: 36px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 14px; cursor: pointer; }
+.drop-txt { color: var(--accent); margin-left: 3px; }
+.cardio-block { border-top: 1px solid var(--line); padding: 10px 0 6px; }
+.cardio-block:first-of-type { border-top: 0; }
+.cardio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin-top: 8px; }
+.cardio-grid label { display: flex; flex-direction: column; gap: 4px; }
+.cardio-grid input { text-align: center; font-size: 18px; font-weight: 800; padding: 9px 6px; font-family: var(--digital); }
