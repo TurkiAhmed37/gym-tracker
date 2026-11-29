@@ -2,31 +2,72 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../js/calc.js';
-import { seedProgram } from '../js/seed.js';
+import { seedProgram, migrateProgram } from '../js/seed.js';
 
-test('weeks start on Sunday', () => {
-  assert.equal(C.weekStart('2026-10-11'), '2026-10-11'); // Sunday
-  assert.equal(C.weekStart('2026-10-13'), '2026-10-11'); // Tuesday
-  assert.equal(C.weekStart('2026-10-17'), '2026-10-11'); // Saturday
-  assert.equal(C.weekStart('2026-10-18'), '2026-10-18');
-  assert.equal(C.weekStart('2027-01-01'), '2026-12-27'); // across a year
+test('weeks start on Saturday', () => {
+  assert.equal(C.weekStart('2026-10-10'), '2026-10-10'); // Saturday
+  assert.equal(C.weekStart('2026-10-11'), '2026-10-10'); // Sunday
+  assert.equal(C.weekStart('2026-10-16'), '2026-10-10'); // Friday
+  assert.equal(C.weekStart('2026-10-17'), '2026-10-17'); // next Saturday
+  assert.equal(C.weekStart('2027-01-01'), '2026-12-26'); // across a year
   assert.equal(C.addDays('2028-02-28', 1), '2028-02-29'); // leap year
 });
 
-test('planned volume matches the table on page 7 of the plan', () => {
+test('planned volume matches the weekly table of plan v2', () => {
   const p = seedProgram();
-  const fourDay = C.plannedVolume(p, ['upper-a', 'legs-1', 'upper-b', 'upper-c']);
-  const expected4 = {
-    Chest: 13, Biceps: 13, Triceps: 13, Forearms: 13.5, Back: 12, 'Side delts': 11.5,
-    'Rear delts': 8, 'Front delts': 7.5, Quads: 8, Glutes: 7.5, Hamstrings: 7, Calves: 7, Abs: 7,
-  };
-  assert.deepEqual(fourDay, expected4);
-  const fiveDay = C.plannedVolume(p);
-  assert.deepEqual(fiveDay, { ...expected4, Quads: 14, Glutes: 15.5, Hamstrings: 13, Calves: 11, Abs: 10 });
-  // set totals per day from the plan
+  assert.deepEqual(C.plannedVolume(p), {
+    Chest: 13, Biceps: 13, Triceps: 13, Forearms: 10.5, Back: 12, 'Side delts': 11.5,
+    'Rear delts': 8, 'Front delts': 7.5, Quads: 6, Glutes: 10, Hamstrings: 6, Calves: 6, Abs: 12,
+  });
   const daySets = Object.fromEntries(p.days.map(d => [d.id, d.slots.reduce((s, x) => s + x.sets, 0)]));
-  assert.deepEqual(daySets, { 'upper-a': 20, 'legs-1': 26, 'upper-b': 23, 'upper-c': 20, 'legs-2': 21 });
-  assert.equal(Object.keys(p.exercises).length, 34);
+  assert.deepEqual(daySets, { 'upper-a': 21, 'upper-b': 30, 'upper-c': 24, 'legs-1': 20, cardio: 0 });
+  for (const d of p.days) for (const s of d.slots) assert.ok(p.exercises[s.exId] && !p.exercises[s.exId].archived, s.exId);
+});
+
+test('old programs move to plan v2 once, keeping history and custom items', () => {
+  const old = seedProgram();
+  delete old.version;
+  old.days = [{ id: 'legs-2', name: 'Legs 2', slots: [] }, { id: 'mine', name: 'My day', slots: [] }];
+  old.exercises.custom = { id: 'custom', name: 'My curl', primary: ['Biceps'], secondary: [], archived: false };
+  delete old.exercises['barbell-incline'];
+  old.exercises['smith-incline'].archived = false;
+  const m = migrateProgram(old);
+  assert.equal(m.version, 2);
+  assert.deepEqual(m.days.map(d => d.id), ['upper-a', 'upper-b', 'upper-c', 'legs-1', 'cardio', 'mine']);
+  assert.equal(m.exercises['smith-incline'].archived, true);   // kept, only hidden
+  assert.equal(m.exercises['hanging-leg-raise'].archived, true);
+  assert.ok(m.exercises['barbell-incline']);
+  assert.ok(m.exercises.custom);
+  assert.deepEqual(m.exercises['lat-pulldown'].secondary, ['Biceps']); // straps: no forearms
+  assert.equal(migrateProgram(m), null); // runs only once
+});
+
+test('drop sets add kg but not sets; old deload weeks map to Saturday weeks', () => {
+  const e = { exId: 'x', name: 'x', primary: ['Chest'], secondary: [], sets: [
+    { w: 20, r: 10, done: true, drops: [{ w: 14, r: 6 }, { w: 10, r: null }] },
+    { w: 20, r: 8, done: false, drops: [{ w: 14, r: 6 }] },
+  ] };
+  assert.equal(C.countedSets(e).length, 1);
+  assert.equal(C.entryTonnage(e), 200 + 84);
+  const s = { id: 'd', date: '2026-11-29', entries: [e] };
+  assert.deepEqual(C.muscleVolume([s]).Chest, { sets: 1, tonnage: 284 });
+  assert.deepEqual(C.exerciseHistory([s], 'x')[0].sets, [{ w: 20, r: 10, drops: [{ w: 14, r: 6 }] }]);
+  assert.equal(C.toCSV([s]).split('\n').length, 3);
+  assert.deepEqual([...C.deloadSet({ deloadWeeks: ['2026-11-01'] })], ['2026-10-31']);
+});
+
+test('cardio: minutes, history and weekly totals', () => {
+  const ss = [
+    { id: 'a', date: '2026-11-28', entries: [], cardio: [{ type: 'hiit', min: 20, rounds: 4, run: 10, walk: 5.5, hr: 160 }] },
+    { id: 'b', date: '2026-11-29', entries: [], cardio: [{ type: 'hiit', min: 23, rounds: 5, run: '10.5', hr: null }, { type: 'z2', min: null }] },
+    { id: 'c', date: '2026-12-11', entries: [], cardio: [{ type: 'z2', min: 30, run: 6, hr: 135 }] },
+  ];
+  assert.equal(C.cardioMinutes(ss), 73);
+  assert.equal(C.cardioMinutes(ss, 'hiit'), 43);
+  const h = C.cardioHistory(ss, 'hiit');
+  assert.deepEqual(h.map(x => [x.rounds, x.run, x.hr]), [[4, 10, 160], [5, 10.5, null]]);
+  assert.deepEqual(C.weeklyCardio(ss, 'hiit', '2026-12-05').map(p => [p.week, p.value]), [['2026-11-28', 43], ['2026-12-05', 0]]);
+  assert.deepEqual(C.weeklyCardio(ss, 'z2').map(p => p.value), [30]);
 });
 
 function entry(exId, primary, secondary, sets) {
@@ -54,7 +95,7 @@ test('only ticked sets with reps count', () => {
 });
 
 test('muscle volume: primary full, secondary half, bodyweight counts sets with 0 kg', () => {
-  const week = C.sessionsInWeek(sessions, '2026-10-11');
+  const week = C.sessionsInWeek(sessions, '2026-10-10');
   assert.equal(week.length, 2);
   const v = C.muscleVolume(week);
   assert.equal(v.Chest.sets, 4);
@@ -70,9 +111,9 @@ test('muscle volume: primary full, secondary half, bodyweight counts sets with 0
 test('weekly series fills empty weeks with 0', () => {
   const extra = [...sessions, { id: 's4', date: '2026-11-03', entries: [entry('bench', ['Chest'], [], [[30, 5]])] }];
   const series = C.weeklySeries(extra, { muscle: 'Chest', metric: 'sets' });
-  assert.deepEqual(series.map(x => x.week), ['2026-10-11', '2026-10-18', '2026-10-25', '2026-11-01']);
+  assert.deepEqual(series.map(x => x.week), ['2026-10-10', '2026-10-17', '2026-10-24', '2026-10-31']);
   assert.deepEqual(series.map(x => x.value), [4, 2, 0, 1]);
-  const total = C.weeklySeries(sessions, { metric: 'sets', untilWeek: '2026-10-25' });
+  const total = C.weeklySeries(sessions, { metric: 'sets', untilWeek: '2026-10-24' });
   assert.deepEqual(total.map(x => x.value), [7, 2, 0]);
 });
 
@@ -101,5 +142,5 @@ test('backup round trip and validation', () => {
 test('CSV has one row per counted set', () => {
   const csv = C.toCSV(sessions).split('\n');
   assert.equal(csv.length, 1 + 4 + 3 + 2);
-  assert.equal(csv[1], '2026-10-11,2026-10-11,Upper A,bench,Chest,Triceps | Front delts,1,24,10,240');
+  assert.equal(csv[1], '2026-10-11,2026-10-10,Upper A,bench,Chest,Triceps | Front delts,1,24,10,240');
 });

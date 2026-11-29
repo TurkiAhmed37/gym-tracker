@@ -9,7 +9,7 @@
 // Firestore keeps a copy on the phone, so everything works offline and syncs later.
 // Writes are never awaited by the UI: offline, Firestore only confirms them once back online.
 
-import { seedProgram, defaultSettings } from './seed.js';
+import { seedProgram, defaultSettings, migrateProgram } from './seed.js';
 import { validateBackup } from './calc.js';
 
 export function newId() {
@@ -128,6 +128,9 @@ export class FirebaseStore extends BaseStore {
       if (snap.exists()) {
         this.program = snap.data();
         this.lastError = null;
+        // Move an old saved program to the current plan once. Only from server data, never from a stale phone copy.
+        const migrated = !snap.metadata.fromCache && migrateProgram(this.program);
+        if (migrated) { this.program = migrated; this._writeMeta('program', clone(migrated)); }
       } else {
         checkSeed();
       }
@@ -225,7 +228,7 @@ export class LocalStore extends BaseStore {
   async start() {
     let data = null;
     try { data = JSON.parse(localStorage.getItem(LS_KEY)); } catch { /* empty */ }
-    this.program = data?.program || seedProgram();
+    this.program = data?.program ? (migrateProgram(data.program) || data.program) : seedProgram();
     this.settings = { ...defaultSettings(), ...(data?.settings || {}) };
     this.profile = data?.profile || {};
     this.sessions = new Map((data?.sessions || []).map(s => [s.id, s]));

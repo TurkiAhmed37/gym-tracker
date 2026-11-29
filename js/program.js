@@ -31,7 +31,7 @@ export function renderProgram(ctx) {
     ${p.days.map((d, di) => `
       <div class="card day-card ${view.open === d.id ? 'open' : ''}">
         <button class="day-toggle" data-toggle="${esc(d.id)}">
-          <div><div class="title">${esc(d.name)} ${d.optional ? '<span class="tag">optional</span>' : ''}</div>
+          <div><div class="title">${esc(d.name)} ${d.optional ? '<span class="tag">optional</span>' : ''}${d.cardio ? ` <span class="tag">${d.slots.length ? '+ ' : ''}${C.CARDIO_TYPES[d.cardio]}</span>` : ''}</div>
           <div class="muted small">${esc(d.focus || '')} · ${d.slots.length} exercises · ${d.slots.reduce((a, s) => a + s.sets, 0)} sets</div></div>
           <span class="chev">${view.open === d.id ? '⌄' : '›'}</span>
         </button>
@@ -218,7 +218,7 @@ function editExercise(store, prog, id) {
 }
 
 export async function resetProgram(store) {
-  if (await confirmSheet({ title: 'Reset program to the original plan?', body: 'Days and exercises go back to the PDF plan. Your logged workouts are not touched.', confirm: 'Reset', danger: true })) {
+  if (await confirmSheet({ title: 'Reset program to the original plan?', body: 'Days and exercises go back to the plan (v2, Nov 2026). Your logged workouts are not touched.', confirm: 'Reset', danger: true })) {
     store.saveProgram(seedProgram()); toast('Program reset');
   }
 }
